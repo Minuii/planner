@@ -4,3 +4,4 @@ uos-classes-*.json
 uos-planner-*.html
 _site/
 .claude/
+!data/uos-classes-*.json

@@ -21,12 +21,17 @@ jobs:
           while :; do
             start=$SECONDS
             git pull -q --ff-only || true   # pick up planner/watch.txt changes pushed to main
-            cp _site/uos-classes-202620.json old.json 2>/dev/null \
-              || curl -sf "https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/uos-classes-202620.json" -o old.json || true
+            # prev = the last complete build; a new run starts from what gh-pages has now
+            if [ -f _site/terms.json ]; then rm -rf prev && mv _site prev; fi
+            repo="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            if [ ! -d prev ] && ! git clone -q --depth 1 --branch gh-pages "$repo" prev; then
+              rc=0; git ls-remote -q --exit-code "$repo" refs/heads/gh-pages >/dev/null || rc=$?
+              if [ $rc = 2 ]; then mkdir prev; fi   # no gh-pages yet; on any other error, don't publish without it
+            fi
             rm -rf _site
-            if python3 uos_classes.py --term 202620 --no-open --out _site; then
-              python3 uos_notify.py old.json _site/uos-classes-202620.json || true
-              mv _site/uos-planner-202620.html _site/index.html && touch _site/.nojekyll && cp uos-prereqs-202620.json _site/
+            if [ -d prev ] && python3 build_site.py _site prev; then
+              term=$(python3 -c "import json;print(json.load(open('_site/terms.json'))['default'])")
+              python3 uos_notify.py "prev/uos-classes-$term.json" "_site/uos-classes-$term.json" || true
               # one force-pushed commit, so the data history never piles up
               (cd _site && git init -q -b gh-pages && git add -A && git commit -qm "data $(date -u +%FT%TZ)" \
                 && git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages) \

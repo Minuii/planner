@@ -182,6 +182,7 @@ textarea{min-height:160px;font-family:var(--mono);font-size:12px}
 <header>
   <div class="brand">
     <h1>UoS Class Planner</h1>
+    <select id="termSel" aria-label="Term" style="width:auto" hidden></select>
     <span id="termBadge" class="badge">No class data loaded</span>
   </div>
   <div class="hdr-actions">
@@ -465,9 +466,37 @@ const DEF_FILTERS={days:'UMTWRFS',from:'',to:'',noCampus:[],noGrp:[],profs:[],op
 let DATA=null, COURSES=new Map(), PKG=new Map(), SEC=new Map(), CAMPUSES=[], DAYS_IN_DATA='MTWRF';
 let S={courses:[],picks:{},excluded:{},include:{},filters:{...DEF_FILTERS},h12:true,genSort:'days',maxDays:0,keepPicks:false,tab:'browse',showFiltered:false,sort:'section',plans:[],watch:false,done:'',degree:'',eligAll:false};
 let preview=null, genLimit=24;
+/* terms: courses, picks, skipped sections and saved plans belong to one term (S.selTerm); other terms wait in S.sel.
+   S.term is a term chosen from the menu ('' = follow the default). */
+S.sel={};S.selTerm='';S.term='';
+let MANIFEST=[];const TERMS=new Map();
+function useTerm(t){
+  if(S.selTerm===t)return;
+  if(S.selTerm)S.sel[S.selTerm]={courses:S.courses,picks:S.picks,excluded:S.excluded,include:S.include,plans:S.plans};
+  Object.assign(S,{courses:[],picks:{},excluded:{},include:{},plans:[]},S.sel[t]);
+  delete S.sel[t];S.selTerm=t;preview=null;$('#crnIn').value='';
+}
+const isSaved=t=>MANIFEST.some(m=>m.code===t&&!m.live);
+async function openTerm(code){
+  const n=openTerm.n=(openTerm.n||0)+1,m=MANIFEST.find(t=>t.code===code);
+  let d=TERMS.get(code);
+  if(m&&(!d||m.live)){
+    try{const r=await fetch(m.file+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;d=normalize(await r.text());}
+    catch(e){if(!d)toast('Could not load '+m.desc);}
+  }
+  if(n!==openTerm.n)return;  // another term was chosen meanwhile
+  if(d){setData(d,false);update();}else renderHeader();
+}
+async function loadTerms(){  // terms.json exists only on the published site
+  try{const j=await (await fetch('terms.json?t='+Date.now(),{cache:'no-store'})).json();
+    MANIFEST=j.terms;
+    const want=MANIFEST.some(t=>t.code===S.term)?S.term:DATA?'':j.default;
+    if(want&&want!==DATA?.term)openTerm(want);else renderHeader();
+  }catch(e){}
+}
 
 function load(){
-  try{const s=JSON.parse(localStorage.getItem(LS)||'null');if(s)S={...S,...s,filters:{...DEF_FILTERS,...s.filters}};}catch(e){}
+  try{const s=JSON.parse(localStorage.getItem(LS)||'null');if(s)S={...S,selTerm:'202620',...s,filters:{...DEF_FILTERS,...s.filters}};}catch(e){}  // saves from before the term menu are Spring 202620
   const h=new URLSearchParams(location.hash.slice(1));  // share link: #done=...&degree=...
   if(h.has('done')||h.has('degree')){S.done=h.get('done')??S.done;S.degree=h.get('degree')??S.degree;S.tab='elig';history.replaceState(null,'',location.pathname);}
   if(window.UOS_DATA){setData(window.UOS_DATA,false);return;}
@@ -487,7 +516,7 @@ function normalize(j){
   throw new Error('This doesn\'t look like UoS class data.');
 }
 function setData(d,persist=true){
-  DATA=d;
+  DATA=d;TERMS.set(d.term,d);useTerm(d.term);
   if(persist){try{localStorage.setItem(LS+'.data',JSON.stringify(d))}catch(e){toast('Loaded, but too big for the browser to remember. Re-import next time.')}}
   buildIndex();
   S.courses=S.courses.filter(k=>COURSES.has(k));
@@ -585,10 +614,14 @@ function passes(p,f=S.filters){
 
 /* rendering: header + filters */
 function renderHeader(){
-  const b=$('#termBadge');
+  const b=$('#termBadge'),ts=$('#termSel'),opts=new Map(MANIFEST.map(t=>[t.code,t.desc]));
+  TERMS.forEach((d,c)=>{if(!opts.has(c))opts.set(c,d.termDesc||c);});
+  ts.hidden=!opts.size;
+  ts.innerHTML=[...opts].sort((x,y)=>String(y[0]).localeCompare(String(x[0]))).map(([c,d])=>`<option value="${esc(c)}">${esc(d)}</option>`).join('');
+  if(DATA)ts.value=DATA.term;
   if(!DATA){b.textContent='No class data loaded';return;}
   const when=DATA.fetchedAt?' · grabbed '+new Date(DATA.fetchedAt).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
-  b.textContent=(DATA.termDesc||DATA.term)+' · '+DATA.sections.length+' sections'+when;
+  b.textContent=DATA.sections.length+' sections'+when+(isSaved(DATA.term)?' · saved copy, seats are not current':'');
   $('#btnClock').textContent=S.h12?'12h':'24h';
 }
 function timeOpts(sel,val,label){
@@ -846,21 +879,28 @@ async function renderElig(){
   if($('#degIn')!==document.activeElement)$('#degIn').value=S.degree;
   $('#eligAll').checked=S.eligAll;
   if(!DATA){out.innerHTML='<div class="empty">Load class data first.</div>';return;}
-  if(!PRE){try{PRE=await (await fetch(`uos-prereqs-${DATA.term}.json`)).json();}catch(e){out.innerHTML='<div class="notice">Prerequisite data isn\'t available here. Use the online planner (minuii.github.io/planner) or run <code>python uos_prereqs.py</code>.</div>';return;}}
+  const term=DATA.term;
+  if(PRE?.term!==term){
+    let map,from;
+    for(from of [term,'202620']){try{const r=await fetch(`uos-prereqs-${from}.json`);if(r.ok){map=await r.json();break;}}catch(e){}}
+    if(DATA.term!==term)return;
+    if(!map){out.innerHTML='<div class="notice">Prerequisite data isn\'t available here. Use the online planner (minuii.github.io/planner) or run <code>python uos_prereqs.py</code>.</div>';return;}
+    PRE={term,from,map};
+  }
   const done=codesIn(S.done),deg=codesIn(S.degree),useDeg=deg.size&&!S.eligAll;
   if(!done.size){out.innerHTML='<div class="empty">Type the courses you\'ve passed (and the ones you\'re taking now) to see what opens up.</div>';return;}
   const can=[],locked=[];
   for(const c of COURSES.values()){
     if(done.has(c.key)||(useDeg&&!deg.has(c.key)))continue;
-    const [ok,miss]=PRE[c.key]?prereqOk(PRE[c.key],done):[true,[]];
+    const [ok,miss]=PRE.map[c.key]?prereqOk(PRE.map[c.key],done):[true,[]];
     (ok?can:locked).push([c,miss]);
   }
-  const row=([c,miss],ok)=>{const on=S.courses.includes(c.key);return `<div class="res"><div class="t"><div><b>${code(c)}</b> ${esc(c.title)}</div><div class="tiny muted">${c.cr} cr${PRE[c.key]?' · needs '+esc(PRE[c.key]):''}${!ok&&miss.length?` · <b>not passed yet: ${miss.map(esc).join(', ')}</b>`:''}</div></div>${ok?`<button class="small${on?'':' primary'}" data-add="${c.key}"${on?' disabled':''}>${on?'Added':'Add'}</button>`:''}</div>`;};
+  const row=([c,miss],ok)=>{const on=S.courses.includes(c.key);return `<div class="res"><div class="t"><div><b>${code(c)}</b> ${esc(c.title)}</div><div class="tiny muted">${c.cr} cr${PRE.map[c.key]?' · needs '+esc(PRE.map[c.key]):''}${!ok&&miss.length?` · <b>not passed yet: ${miss.map(esc).join(', ')}</b>`:''}</div></div>${ok?`<button class="small${on?'':' primary'}" data-add="${c.key}"${on?' disabled':''}>${on?'Added':'Add'}</button>`:''}</div>`;};
   const sortK=a=>a[0].key;
   can.sort((a,b)=>sortK(a).localeCompare(sortK(b)));locked.sort((a,b)=>sortK(a).localeCompare(sortK(b)));
   out.innerHTML=`<section class="card"><h2>You can take (${can.length} offered this term)</h2>${can.map(x=>row(x,true)).join('')||'<div class="empty">Nothing yet.</div>'}</section>`
     +(useDeg||locked.length<200?`<section class="card" style="margin-top:12px"><h2>Not yet: missing prerequisites (${locked.length})</h2>${locked.map(x=>row(x,false)).join('')||'<div class="empty">None.</div>'}</section>`:'')
-    +`<p class="tiny muted">${useDeg?`Showing courses from your study plan that are offered this term. `:''}Based on the catalog prerequisites only. Banner may also check grades, corequisites, major or level restrictions.</p>`;
+    +`<p class="tiny muted">${useDeg?`Showing courses from your study plan that are offered this term. `:''}Based on the catalog prerequisites only. Banner may also check grades, corequisites, major or level restrictions.${PRE.from!==term?' This term has no prerequisite file, so these are the Spring 2026/2027 ones.':''}</p>`;
 }
 function renderPlans(){
   $('#planList').innerHTML=S.plans.map((p,i)=>`<div class="pick" style="--c:var(--border)"><div><b>${esc(p.name)}</b><div class="crn">${p.crns.join(' ')||'no sections picked'}</div></div><div style="display:flex;gap:4px"><button class="small" data-planload="${i}">Load</button><button class="small ghost" data-plandel="${i}" aria-label="Delete ${esc(p.name)}">✕</button></div></div>`).join('');
@@ -869,7 +909,7 @@ function renderPlans(){
 }
 /* watcher: re-download the published data and compare seats / sections for my courses */
 async function checkSeats(){
-  if(!S.watch||!DATA||!/^http/.test(location.protocol))return;
+  if(!S.watch||!DATA||isSaved(DATA.term)||!/^http/.test(location.protocol))return;
   let d;try{d=normalize(await (await fetch(`uos-classes-${DATA.term}.json?t=${Date.now()}`,{cache:'no-store'})).text());}catch(e){return;}
   if(d.term!==DATA.term||d.fetchedAt===DATA.fetchedAt)return;
   const old=new Map(DATA.sections.map(s=>[s.crn,s])),msgs=[];
@@ -948,6 +988,7 @@ document.addEventListener('change',e=>{
   else if(t.id==='sortSel'){S.sort=t.value;update();}
   else if(t.id==='showFiltered'){S.showFiltered=t.checked;update();}
   else if(t.dataset.prof){f.profs=t.checked?[...f.profs,t.dataset.prof]:f.profs.filter(n=>n!==t.dataset.prof);update();}
+  else if(t.id==='termSel'){S.term=MANIFEST.length&&t.value===MANIFEST.find(m=>/[12]0$/.test(m.code))?.code?'':t.value;save();openTerm(t.value);}
   else if(t.id==='genSort'){S.genSort=t.value;update();}
   else if(t.id==='maxDays'){S.maxDays=+t.value;update();}
   else if(t.id==='keepPicks'){S.keepPicks=t.checked;update();}
@@ -1015,7 +1056,7 @@ addEventListener('dragleave',()=>{if(--dragDepth<=0){dragDepth=0;document.body.c
 addEventListener('dragover',e=>{if(e.dataTransfer?.types?.includes('Files'))e.preventDefault();});
 addEventListener('drop',async e=>{dragDepth=0;document.body.classList.remove('dropping');const f=e.dataTransfer?.files?.[0];if(f){e.preventDefault();importText(await f.text());}});
 
-load();renderAll();
+load();renderAll();loadTerms();
 </script>
 </body>
 </html>

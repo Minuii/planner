@@ -4,12 +4,18 @@ Tools for planning a University of Sharjah timetable and registering for it.
 
 **Live planner:** https://minuii.github.io/planner/ (fresh UoS data every 15 min via GitHub Actions; to pause: `gh workflow disable planner.yml -R Minuii/planner`).
 
+**Term menu:** the newest two published terms are refreshed live; older ones are saved copies (from `data/` or the last
+published copy) and are marked as such. Picks, courses, skipped sections and saved plans are kept per term.
+Phone alerts follow the default term (the newest Fall or Spring), so update the CRNs in `watch.txt` when it changes.
+
 | File | What it is |
 |---|---|
 | `uos-planner-202620.html` | **The planner with Spring data built in.** Double-click to open. |
 | `uos-class-planner.html` | Empty planner template (used by the script to build the file above). |
 | `uos_classes.py` | Downloads every Spring section from UoS and rebuilds the planner. |
 | `uos-classes-202620.json` | The raw downloaded data (the planner can import it). |
+| `build_site.py` | Builds the published site: all terms, `terms.json` and the planner (`--test` checks it without network). |
+| `data/` | Saved class data of past terms. |
 | `uos_probe.py` | Extra checks: site health, section details, seat watcher, "registration open" alert. |
 | `extension/` | Chrome extension: auto-register panel on the UoS registration page (`uos_autoreg.js` also works pasted in the Console). |
 | `uos_prereqs.py` | Grabs every course's prerequisites into `uos-prereqs-202620.json` for the planner's *What can I take* tab. Re-run if UoS changes them. |

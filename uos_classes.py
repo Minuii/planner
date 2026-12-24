@@ -200,6 +200,16 @@ def grab(b, term, term_desc, courses, mode):
             "query": ",".join(s + n for s, n in courses) or "ALL", "sections": out}
 
 
+def embed(blob):
+    """The planner template with a data file's JSON text built in, or None if the template is out of date."""
+    page = TEMPLATE.read_text(encoding="utf-8")
+    if MARKER not in page:
+        return None
+    blob = blob.replace("</", "<\\/") \
+        .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return page.replace(MARKER, f"window.UOS_DATA={blob};")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Grab UoS classes from Banner and build the planner.")
     ap.add_argument("--term", help="term code, e.g. 202620 for Spring 2026/2027 (see --list-terms)")
@@ -262,14 +272,12 @@ def main():
         print(f"(Put uos-class-planner.html next to this script to also get a ready-made planner. "
               f"For now, open the planner and use Import file on {jpath.name}.)")
         return 0
-    page = TEMPLATE.read_text(encoding="utf-8")
-    if MARKER not in page:
+    page = embed(blob)
+    if page is None:
         print("uos-class-planner.html looks out of date; import the JSON file into it instead.")
         return 0
-    blob = blob.replace("</", "<\\/") \
-        .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     hpath = out / f"uos-planner-{term}.html"
-    hpath.write_text(page.replace(MARKER, f"window.UOS_DATA={blob};"), encoding="utf-8")
+    hpath.write_text(page, encoding="utf-8")
     print(f"Saved {hpath}")
     if not a.no_open:
         webbrowser.open(hpath.as_uri())

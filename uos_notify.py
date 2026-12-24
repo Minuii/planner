@@ -39,7 +39,10 @@ def main(old_path, new_path):
         old = json.loads(Path(old_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return print("no previous data, nothing to compare")
-    msgs = changes(old, json.loads(Path(new_path).read_text(encoding="utf-8")), courses, crns)
+    new = json.loads(Path(new_path).read_text(encoding="utf-8"))
+    if old.get("term") != new.get("term"):
+        return print("previous data is for another term, nothing to compare")
+    msgs = changes(old, new, courses, crns)
     print("\n".join(msgs) or "no changes for watched courses")
     if msgs and topic:
         urllib.request.urlopen(urllib.request.Request(
